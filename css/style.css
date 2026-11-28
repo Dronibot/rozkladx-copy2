@@ -713,7 +713,8 @@ td.grid__no span { display: block; }
 
 /* неон: кулі світла + сітка */
 [data-theme="neon"] .fx__orb, [data-theme="neon"] .fx__grid { display: block; }
-.fx__orb { width: 560px; height: 560px; border-radius: 50%; filter: blur(80px); }
+/* без filter: blur — радіальний градієнт і так м'який, а розмиття 560-піксельних куль дуже дороге */
+.fx__orb { width: 760px; height: 760px; border-radius: 50%; }
 .fx__orb--a { left: -220px; top: -80px; background: radial-gradient(circle, rgba(70, 110, 255, .38), transparent 70%); animation: orbA 16s ease-in-out infinite; }
 .fx__orb--b { right: -240px; bottom: -160px; background: radial-gradient(circle, rgba(255, 50, 105, .28), transparent 70%); animation: orbB 19s ease-in-out infinite; }
 .fx__grid {
@@ -827,6 +828,85 @@ body.alarm .fx__orb--a, body.alarm .fx__orb--b { background: radial-gradient(cir
 }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.97); } }
+
+/* =========================================================
+   ДАШБОРД (новий вигляд)
+   Телефон — один стовпчик; планшет — ширший стовпчик; ПК — дві колонки:
+   зліва «зараз» + розклад, справа тривога, заміни й розпорядження (прилипає при прокрутці).
+========================================================= */
+.app { grid-template-areas: "top" "alert" "hero" "note" "sched" "orders" "foot"; }
+.top { grid-area: top; }
+.alert-bar { grid-area: alert; }
+.hero { grid-area: hero; }
+.order-note { grid-area: note; }
+.sched { grid-area: sched; }
+.orders { grid-area: orders; }
+.foot { grid-area: foot; }
+
+/* шапка — окрема смуга-картка */
+.top { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+
+/* пари — «таймлайн»: лінія часу з вузлами-номерами замість суцільного списку рядків */
+.lessons { position: relative; gap: 10px; }
+.lessons::before {
+  content: ""; position: absolute; left: 32px; top: 24px; bottom: 24px; width: 2px;
+  background: linear-gradient(var(--accent), var(--accent-2)); opacity: .35; border-radius: 2px;
+}
+.lesson { border-radius: var(--radius); padding: 14px 16px; }
+.lesson__num { position: relative; z-index: 1; box-shadow: 0 0 0 4px var(--surface); }
+.lesson.is-past { opacity: .55; }
+.lesson.is-now { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 40%, transparent), 0 8px 26px color-mix(in srgb, var(--ok) 18%, transparent); }
+
+/* блок «зараз»: підпис і назва зліва, таймер великим справа */
+.hero { display: grid; grid-template-columns: 1fr; align-content: center; min-height: 150px; }
+.hero__timer strong { font-family: var(--font-display); }
+
+/* заголовки панелей — з тонкою лінією під ними */
+.sched__head { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+
+@media (min-width: 1100px) {
+  .app {
+    width: min(1380px, 100%);
+    padding: 20px 24px 40px;
+    gap: 18px;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+    grid-template-areas:
+      "top    top"
+      "hero   alert"
+      "hero   note"
+      "sched  orders"
+      "foot   foot";
+    align-items: start;
+  }
+  .hero { align-self: stretch; grid-template-columns: 1fr auto; column-gap: 28px; padding: 26px 28px; }
+  .hero__label, .hero__subject, .hero__meta, .progress, .hero__join { grid-column: 1; }
+  .hero__timer {
+    grid-column: 2; grid-row: 1 / span 3; align-self: center; margin: 0; text-align: right;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  }
+  .hero__timer strong { font-size: 40px; line-height: 1; margin: 0; }
+  .hero__subject { font-size: 34px; }
+  .alert-bar { align-self: stretch; }
+  .order-note { align-self: start; }
+  /* права колонка з розпорядженнями прилипає й гортається окремо */
+  .orders { position: sticky; top: 16px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+  .orders__list { overflow-y: auto; min-height: 0; padding-right: 4px; margin-right: -4px; }
+  .orders .table-wrap { margin: 0 10px 10px; }
+  .orders .order__head { font-size: 13px; padding: 10px 12px; gap: 6px 8px; }
+  .orders .order__title { min-width: 0; flex: 1 1 150px; }
+  .orders .order__head .badge { margin-left: auto; }
+  .otable { font-size: 12px; }
+  .foot { text-align: left; }
+}
+
+/* Декоративний рух (фон, логотип, переливи заголовка) — лише з налаштуванням «Анімований фон» (html.motion).
+   Без нього сторінка в спокої майже не навантажує процесор. Тривога блимає завжди. */
+html:not(.motion) .fx *,
+html:not(.motion) .brand__logo,
+html:not(.motion) .logo__ping,
+html:not(.motion) .brand__title,
+html:not(.motion) .brand__title::after,
+html:not(.motion) .h2::after { animation: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

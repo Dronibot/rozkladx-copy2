@@ -40,7 +40,10 @@
     group: C.defaultGroup,
     tz: 'auto',               // 'auto' — часовий пояс пристрою, або назва поясу
     satOverride: {},          // 'YYYY-MM-DD' -> {day, week} | 'off'
+    motion: false,            // анімований фон (рухомі ефекти тем) — вимкнено: менше навантаження на процесор
   }, savedSettings);
+  const applyMotion = () => document.documentElement.classList.toggle('motion', !!settings.motion);
+  applyMotion();
   delete settings.groupCode;
   const saveSettings = () => save('rz_settings', settings);
 
@@ -111,8 +114,28 @@
     return `${m} хв ${String(s).padStart(2, '0')} с`;
   }
 
+  /* ---------- Звідки брати дані: сервер чи GitHub ---------- */
+  // Серверний режим: якщо поруч із сайтом працює server/worker.mjs, він кладе свіжі дані в data/live/
+  // (тривоги кожні 20 с, заміни кожні 5 хв, розклади щоранку). Тоді браузер лише читає ці файли зі свого
+  // ж сайту — без запитів до Google і проксі тривог від кожного відвідувача.
+  // Без сервера (GitHub Pages) — data/ з репозиторію + заміни й тривоги напряму, як раніше.
+  let liveBase = null;
+  const dataUrl = (file) => (liveBase || 'data/') + file;
+  const LIVE_MAX_AGE = 3 * 60 * 1000;   // старіший файл тривог — сервер, мабуть, зупинився
+  async function detectLive() {
+    if (C.liveData === false) return;
+    const base = C.liveData || 'data/live/';
+    try {
+      const r = await fetch(base + 'alerts.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j && j.states && Date.now() - Date.parse(j.checkedAt) < LIVE_MAX_AGE) liveBase = base;
+    } catch (e) { /* немає сервера — звичайний режим */ }
+  }
+
   /* ---------- Групи ---------- */
   // Розклади всіх груп збирає GitHub Actions з PDF на сайті коледжу → data/schedules.json
+  // (або сервер → data/live/schedules.json)
   let ALL_GROUPS = [];        // [{name, course, title, pdf, schedule, error}]
   let schedulesMeta = { generatedAt: null, error: null };
   const courseOf = (name) => { const m = String(name).match(/(\d)\d\b/); return m ? Number(m[1]) : 4; };
@@ -136,7 +159,7 @@
     const fromDb = await loadSchedulesFromDb();
     if (fromDb) { save('rz_schedules', fromDb); applySchedules(fromDb); return; }
     try {
-      const r = await fetch('data/schedules.json?v=' + encodeURIComponent(ver) + '&t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
+      const r = await fetch(dataUrl('schedules.json') + '?v=' + encodeURIComponent(ver) + '&t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       save('rz_schedules', j);
@@ -147,7 +170,7 @@
     }
     // коли робот востаннє перевіряв PDF (schedules.json переписується лише коли розклад змінився)
     try {
-      const s = await (await fetch('data/status.json?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' })).json();
+      const s = await (await fetch(dataUrl('status.json') + '?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' })).json();
       if (s && s.schedulesCheckedAt) schedulesMeta.checkedAt = s.schedulesCheckedAt;
     } catch (e) { /* файла ще немає — показуємо дату останньої зміни */ }
   }
@@ -592,7 +615,7 @@
     try {
       let list = await orderArchiveFromDb();
       if (!list) {
-        const r = await fetch('data/orders.json?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
+        const r = await fetch(dataUrl('orders.json') + '?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
         if (!r.ok) return;
         list = (await r.json()).orders || [];
       }
@@ -606,6 +629,14 @@
     } catch (e) { /* архів необов'язковий */ }
   }
 
+  async function liveOrderTexts() {
+    const r = await fetch(dataUrl('orders.json') + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('сервер: HTTP ' + r.status);
+    const list = ((await r.json()).orders || []).map((o) => o.csv).filter(Boolean);
+    if (!list.length) throw new Error('сервер ще не зібрав заміни');
+    return list;
+  }
+
   const SHEETS = ['', 'Лист2', 'Лист3'];
   async function fetchOrders(manual) {
     if (ordersMeta.loading) return;
@@ -614,7 +645,9 @@
     renderOrders();
     const base = `https://docs.google.com/spreadsheets/d/${C.substitutions.driveFileId}/gviz/tq?tqx=out:csv&headers=0`;
     try {
-      const texts = await Promise.all(SHEETS.map(async (sh) => {
+      // серверний режим: заміни вже зібрав сервер (server/worker.mjs) — читаємо один файл зі свого сайту,
+      // а не ходимо в Google з кожного браузера
+      const texts = liveBase ? await liveOrderTexts() : await Promise.all(SHEETS.map(async (sh) => {
         const ctl = new AbortController();
         const tm = setTimeout(() => ctl.abort(), 12000);
         try {
@@ -672,6 +705,8 @@
 
   function alertSources() {
     const list = [];
+    // свій сервер — першим: один файл на всіх відвідувачів; якщо він застарів — запасні джерела нижче
+    if (liveBase) list.push({ url: dataUrl('alerts.json') + '?t=' + Date.now(), name: 'сервер сайту', live: true });
     if (settings.alertProxy) list.push({ url: settings.alertProxy, name: 'власне API' });
     list.push({ url: 'https://r.jina.ai/' + C.alerts.url, name: 'ubilling.net.ua (через r.jina.ai)', jina: true });
     list.push({ url: C.alerts.url, name: 'ubilling.net.ua' });
@@ -688,6 +723,8 @@
         let j = await r.json();
         if (j && j.data && typeof j.data.content === 'string') j = JSON.parse(j.data.content);
         if (!j || !j.states) throw new Error('немає даних');
+        // файл сервера застарів (сервер зупинився) — не довіряємо, беремо запасне джерело
+        if (src.live && !(Date.now() - Date.parse(j.checkedAt) < LIVE_MAX_AGE)) throw new Error('сервер давно не оновлював тривоги');
         alert.regions = Object.keys(j.states);
         const st = j.states[settings.region];
         if (!st) throw new Error('регіон не знайдено');
@@ -1377,7 +1414,7 @@
     const st = $('ordersStatus');
     if (ordersMeta.loading) st.textContent = 'Завантажую розпорядження з сайту коледжу…';
     else if (ordersMeta.error) st.textContent = `⚠️ Не вдалося оновити (${ordersMeta.error}). Показано збережені копії.`;
-    else if (ordersMeta.at) st.textContent = 'Оновлено о ' + fmtHM(ordersMeta.at) + ' · джерело: «Заміни» на Google Drive коледжу';
+    else if (ordersMeta.at) st.textContent = 'Оновлено о ' + fmtHM(ordersMeta.at) + (liveBase ? ' · джерело: сервер сайту («Заміни» коледжу)' : ' · джерело: «Заміни» на Google Drive коледжу');
     else st.textContent = '';
 
     const list = $('ordersList');
@@ -1617,6 +1654,7 @@
     $('drawer').classList.add('is-open');
     $('drawer').setAttribute('aria-hidden', 'false');
     $('drawerBg').hidden = false;
+    meterLoop();
     if (tab) selectTab(tab);
     if (state.drawerTab === 'other') renderSatList();
   }
@@ -1693,11 +1731,16 @@
   }
 
   // індикатор рівня на виході мікшера
+  // Крутиться лише поки відкрита панель налаштувань (раніше — 60 разів на секунду завжди, навіть у фоні).
+  let meterOn = false;
   function meterLoop() {
+    if (meterOn) return;
+    meterOn = true;
     const bar = $('meterBar');
     const buf = new Uint8Array(128);
     const tick = () => {
-      if (analyser && $('drawer').classList.contains('is-open')) {
+      if (!$('drawer').classList.contains('is-open')) { meterOn = false; bar.style.width = '0%'; return; }
+      if (analyser) {
         analyser.getByteTimeDomainData(buf);
         let peak = 0;
         for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
@@ -1782,6 +1825,8 @@
     $('testAlert').addEventListener('click', () => { testAlertUntil = Date.now() + 10000; alertSilenced = false; });
     $('alertMute').addEventListener('click', () => { alertSilenced = true; stopSound('alert'); renderAlert(); });
 
+    $('motionToggle').checked = !!settings.motion;
+    $('motionToggle').addEventListener('change', (e) => { settings.motion = e.target.checked; saveSettings(); applyMotion(); });
     $('notifyToggle').checked = settings.notify && 'Notification' in window && Notification.permission === 'granted';
     $('notifyToggle').addEventListener('change', async (e) => {
       if (e.target.checked && 'Notification' in window) {
@@ -1976,7 +2021,7 @@
     }
     if (!overridesFile) {
       try {
-        const r = await fetch('data/overrides.json?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
+        const r = await fetch(dataUrl('overrides.json') + '?t=' + Math.floor(Date.now() / 600000), { cache: 'no-cache' });
         overridesFile = r.ok ? await r.json() : { overrides: [] };
       } catch (e) { overridesFile = { overrides: [] }; }
     }
@@ -2606,6 +2651,7 @@
     $('orderNote').addEventListener('click', () => $('orders').scrollIntoView({ behavior: 'smooth' }));
 
     renderAll();
+    await detectLive();   // є свій сервер із data/live/? — тоді всі дані звідти
     pollAlert().then(() => { renderAlert(); renderHero(); });
     loadOrderArchive().then(() => fetchOrders(false));
     await Promise.all([loadSchedules(), initAuth()]);
@@ -2626,7 +2672,8 @@
     let lastOrdersPoll = Date.now();
     startTicker(() => {
       if (Date.now() - lastAlertPoll > C.alerts.pollSec * 1000) { lastAlertPoll = Date.now(); pollAlert(); }
-      if (Date.now() - lastOrdersPoll > C.substitutions.refreshMin * 60000) { lastOrdersPoll = Date.now(); fetchOrders(false); }
+      // зі свого сервера — частіше (це просто файл на тому ж сайті), з Google — раз на refreshMin
+      if (Date.now() - lastOrdersPoll > (liveBase ? 3 : C.substitutions.refreshMin) * 60000) { lastOrdersPoll = Date.now(); fetchOrders(false); }
       checkEvents();
       if (document.hidden) return;
       renderClock();
