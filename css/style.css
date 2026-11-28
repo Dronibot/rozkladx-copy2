@@ -847,12 +847,14 @@ body.alarm .fx__orb--a, body.alarm .fx__orb--b { background: radial-gradient(cir
 .top { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 
 /* пари — «таймлайн»: лінія часу з вузлами-номерами замість суцільного списку рядків */
-.lessons { position: relative; gap: 10px; }
-.lessons::before {
-  content: ""; position: absolute; left: 32px; top: 24px; bottom: 24px; width: 2px;
-  background: linear-gradient(var(--accent), var(--accent-2)); opacity: .35; border-radius: 2px;
+/* Лінія лише в проміжках між картками (не за ними): картки напівпрозорі, і суцільну лінію позаду
+   було видно крізь них. --rail — центр кружечка з номером від лівого краю картки. */
+.lessons { position: relative; gap: 12px; }
+.lesson { --rail: 34px; border-radius: var(--radius); padding: 14px 16px; }
+.lesson:not(:last-child)::after {
+  content: ""; position: absolute; left: var(--rail); top: 100%; width: 2px; height: 14px;
+  background: linear-gradient(var(--accent), var(--accent-2)); border-radius: 2px; pointer-events: none;
 }
-.lesson { border-radius: var(--radius); padding: 14px 16px; }
 .lesson__num { position: relative; z-index: 1; box-shadow: 0 0 0 4px var(--surface); }
 .lesson.is-past { opacity: .55; }
 .lesson.is-now { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 40%, transparent), 0 8px 26px color-mix(in srgb, var(--ok) 18%, transparent); }
@@ -931,7 +933,7 @@ html:not(.motion) .h2::after { animation: none !important; }
   .days { gap: 4px; }
   .day__num { font-size: 16px; }
   .day__sub { font-size: 8px; }
-  .lesson { grid-template-columns: 32px 46px 1fr; gap: 10px; padding: 10px; }
+  .lesson { grid-template-columns: 32px 46px 1fr; gap: 10px; padding: 10px; --rail: 25px; }
   .lesson__num { width: 32px; height: 32px; font-size: 15px; }
   .lesson__when { font-size: 12px; }
   .lesson__link { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; }
