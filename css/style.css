@@ -892,7 +892,10 @@ body.alarm .fx__orb--a, body.alarm .fx__orb--b { background: radial-gradient(cir
   .order-note { align-self: start; }
   /* права колонка з розпорядженнями прилипає й гортається окремо */
   .orders { position: sticky; top: 16px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
-  .orders__list { overflow-y: auto; min-height: 0; padding-right: 4px; margin-right: -4px; }
+  /* grid-auto-rows: max-content — інакше в обмеженій за висотою колонці браузер стискав картки
+     (у них overflow: hidden) у тонкі смужки замість того, щоб прокручувати список */
+  .orders__list { overflow-y: auto; min-height: 0; padding-right: 4px; margin-right: -4px; grid-auto-rows: max-content; align-content: start; }
+  .orders__list > * { flex-shrink: 0; }
   .orders .table-wrap { margin: 0 10px 10px; }
   .orders .order__head { font-size: 13px; padding: 10px 12px; gap: 6px 8px; }
   .orders .order__title { min-width: 0; flex: 1 1 150px; }

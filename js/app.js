@@ -309,6 +309,9 @@
     const ord = ordersByDate().get(key);
     const rule = ord && ord.satNote ? parseSatRule(ord.satNote, course) : null;
     if (rule) return { ...rule, source: 'order', order: ord };
+    // без розпорядження субота вважається вихідною (раніше її розраховувало «по колу» й показувало пари,
+    // яких могло й не бути). Старий розрахунок — лише якщо в data.js увімкнено saturdayAuto: true.
+    if (!C.saturdayAuto) return { off: true, source: 'none' };
     const a = satAnchor(course);
     const n = Math.round((parseKey(key) - parseKey(a.date)) / (7 * DAY_MS));
     return { ...fromCycle(cycleIndex(a) + n), source: 'auto' };
@@ -1270,7 +1273,7 @@
     if (weekdayOf(key) !== 'saturday') { note.hidden = true; return; }
     const p = saturdayPlan(key);
     note.hidden = false;
-    const src = { manual: 'встановлено вручну', config: 'з налаштувань', order: `з розпорядження №${p.order ? p.order.number : ''}`, auto: 'розраховано автоматично' }[p.source];
+    const src = { manual: 'встановлено вручну', config: 'з налаштувань', order: `з розпорядження №${p.order ? p.order.number : ''}`, auto: 'розраховано автоматично', none: 'розпорядження про цю суботу ще немає' }[p.source];
     note.appendChild(el('span', null, p.off
       ? 'Субота неробоча'
       : `Робоча субота: розклад — ${DAY_FULL[p.day]}, ${ROMAN[p.week]} тиждень`));
@@ -1768,7 +1771,9 @@
 
   function renderSatList() {
     const a = satAnchor();
-    $('satInfo').textContent = `Суботи йдуть по колу ПН I → … → ПТ II. Відома точка для ${G.course} курсу: ${shortDate(a.date)} — ${DAY_FULL[a.day]}, ${ROMAN[a.week]} тиждень. Розпорядження коледжу мають пріоритет; кожну суботу можна виправити вручну.`;
+    $('satInfo').textContent = C.saturdayAuto
+      ? `Суботи йдуть по колу ПН I → … → ПТ II. Відома точка для ${G.course} курсу: ${shortDate(a.date)} — ${DAY_FULL[a.day]}, ${ROMAN[a.week]} тиждень. Розпорядження коледжу мають пріоритет; кожну суботу можна виправити вручну.`
+      : 'Субота робоча лише тоді, коли про неї є розпорядження коледжу (рядок «субота (…)» у замінах). Без розпорядження — вихідна. Кожну суботу можна виправити вручну.';
     const box = $('satList');
     box.textContent = '';
     let key = addDays(mondayOf(dateKeyOf(nowWallMs())), 5);
