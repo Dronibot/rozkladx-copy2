@@ -2151,6 +2151,7 @@
     if (mode === 'newpass') renderNewPassword(box);
     else if (!auth.user) renderLogin(box, mode === 'register' || mode === 'teacher', presetGroup, teacherMode);
     else if (!auth.profile) renderNoProfile(box);
+    else if (mode === 'profile') renderProfile(box);
     else if (isAdmin()) renderAdmin(box);
     else if (isStarosta()) renderStarosta(box);
     else renderPending(box);
@@ -2256,6 +2257,93 @@
     await refreshAccess();
   }
   const logoutBtn = () => btn('Вийти', 'btn--ghost btn--sm', logout);
+  // «Мій профіль» + «Вийти» — у шапці кожного кабінету
+  const accountActions = () => {
+    const row = el('div', 'row-btns acc__actions');
+    row.append(btn('👤 Мій профіль', 'btn--ghost btn--sm', () => openAccount('profile')), logoutBtn());
+    return row;
+  };
+
+  /* ---------- Мій профіль: ПІБ, група (поки заявка на розгляді), пошта, пароль ---------- */
+  function renderProfile(box) {
+    const p = auth.profile;
+    const head = el('div', 'acc__head');
+    head.append(el('h3', 'modal__title', '👤 Мій профіль'), btn('← Назад', 'btn--ghost btn--sm', () => openAccount()));
+    box.appendChild(head);
+
+    // хто я: роль і група (роль змінює лише адміністратор)
+    const roleText = p.is_owner ? '👑 Головний адміністратор'
+      : p.role === 'pending' ? (p.requested_role === 'teacher' ? 'Заявка на роль викладача' : 'Заявка на роль старости')
+      : ROLE_LABEL[p.role] || p.role;
+    const who = el('div', 'modal__rows');
+    const row = (k, v) => { const r = el('div', 'modal__row'); r.append(el('span', null, k), el('strong', null, v)); who.appendChild(r); };
+    row('Роль', roleText);
+    if (p.group_name && p.group_name !== '?') row('Група', p.group_name);
+    row('Пошта', auth.user.email || p.email || '—');
+    if (p.created_at) row('Зареєстровано', new Date(p.created_at).toLocaleDateString('uk-UA'));
+    box.appendChild(who);
+
+    // ПІБ (+ група, поки заявка старости ще не підтверджена)
+    const s1 = el('section', 'acc__sec');
+    s1.appendChild(el('h4', 'h3', '✏️ Дані профілю'));
+    const name = inp('text', 'Прізвище Ім\'я', p.full_name || '');
+    name.maxLength = 120;
+    s1.appendChild(field('ПІБ', name));
+    const canGroup = p.role === 'pending' && !p.requested_role;
+    const grp = canGroup ? groupSelect(p.group_name && p.group_name !== '?' ? p.group_name : '') : null;
+    if (grp) {
+      s1.appendChild(field('Група (поки заявка на розгляді)', grp));
+    } else if (p.role === 'starosta') {
+      s1.appendChild(el('p', 'hint', 'Групу підтвердженого старости змінює адміністратор.'));
+    }
+    const m1 = msgBox();
+    const save1 = btn('Зберегти', 'btn--accent btn--sm', () => busy(save1, async () => {
+      if (!name.value.trim()) return say(m1, 'Вкажіть ПІБ', true);
+      if (grp && !grp.value) return say(m1, 'Оберіть групу', true);
+      const { data, error } = await sb.rpc('update_my_profile', { p_full_name: name.value.trim(), p_group: grp ? grp.value : null });
+      if (error) return say(m1, 'Помилка: ' + error.message + (/update_my_profile/.test(error.message) ? ' — чи виконано supabase/profile.sql?' : ''), true);
+      if (data) auth.profile = data;
+      say(m1, 'Збережено ✓');
+    }));
+    s1.append(save1, m1);
+    box.appendChild(s1);
+
+    // пошта: Supabase надсилає лист підтвердження на нову адресу; до підтвердження діє стара
+    const s2 = el('section', 'acc__sec');
+    s2.appendChild(el('h4', 'h3', '✉️ Пошта'));
+    const email = inp('email', 'нова@пошта.com');
+    email.autocomplete = 'email';
+    const m2 = msgBox();
+    const save2 = btn('Змінити пошту', 'btn--ghost btn--sm', () => busy(save2, async () => {
+      const v = email.value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return say(m2, 'Вкажіть правильну пошту', true);
+      if (v.toLowerCase() === String(auth.user.email || '').toLowerCase()) return say(m2, 'Це вже ваша пошта', true);
+      const { error } = await sb.auth.updateUser({ email: v }, { emailRedirectTo: location.origin + location.pathname });
+      if (error) return say(m2, 'Помилка: ' + error.message, true);
+      say(m2, `Лист із підтвердженням надіслано на ${v}. Пошта зміниться після переходу за посиланням (до того входьте старою).`);
+      email.value = '';
+    }));
+    s2.append(field('Нова пошта', email), save2, m2);
+    box.appendChild(s2);
+
+    // пароль
+    const s3 = el('section', 'acc__sec');
+    s3.appendChild(el('h4', 'h3', '🔑 Пароль'));
+    const pass = inp('password', 'щонайменше 8 символів');
+    const pass2 = inp('password', 'ще раз');
+    pass.autocomplete = pass2.autocomplete = 'new-password';
+    const m3 = msgBox();
+    const save3 = btn('Змінити пароль', 'btn--ghost btn--sm', () => busy(save3, async () => {
+      if (pass.value.length < 8) return say(m3, 'Пароль — щонайменше 8 символів', true);
+      if (pass.value !== pass2.value) return say(m3, 'Паролі не збігаються', true);
+      const { error } = await sb.auth.updateUser({ password: pass.value });
+      if (error) return say(m3, 'Помилка: ' + error.message, true);
+      pass.value = pass2.value = '';
+      say(m3, 'Пароль змінено ✓');
+    }));
+    s3.append(field('Новий пароль', pass), field('Повторіть пароль', pass2), save3, m3);
+    box.appendChild(s3);
+  }
 
   function renderNoProfile(box) {
     box.appendChild(el('h3', 'modal__title', 'Не вдалося завантажити профіль'));
@@ -2272,20 +2360,20 @@
     box.appendChild(el('h3', 'modal__title', rejected ? 'Заявку відхилено' : 'Заявка на розгляді'));
     if (!rejected && p.requested_role === 'teacher') {
       box.appendChild(el('p', null, 'Ви подали заявку на роль викладача. Щойно головний адміністратор її підтвердить, тут з\'явиться панель керування групами.'));
-      box.appendChild(logoutBtn());
+      box.appendChild(accountActions());
       return;
     }
     box.appendChild(el('p', null, rejected
       ? `Заявку на роль старости групи ${p.group_name} відхилено. Якщо це помилка — напишіть адміністратору сайту.`
       : `Ви подали заявку на роль старости групи ${p.group_name}. Щойно адміністратор її підтвердить, тут з'явиться панель редагування.`));
-    box.appendChild(logoutBtn());
+    box.appendChild(accountActions());
   }
 
   /* ---------- Панель старости ---------- */
   function renderStarosta(box) {
     const p = auth.profile;
     const head = el('div', 'acc__head');
-    head.append(el('h3', 'modal__title', `Староста ${p.group_name}`), logoutBtn());
+    head.append(el('h3', 'modal__title', `Староста ${p.group_name}`), accountActions());
     box.appendChild(head);
     box.appendChild(el('p', 'hint', `${p.full_name || p.email} · редагувати можна лише свою групу.`));
     renderGroupTools(box, p.group_name);
@@ -2448,7 +2536,7 @@
   // адмін: без прив'язки до групи; інструменти старости для будь-якої групи + керування всіма акаунтами
   function renderAdmin(box) {
     const head = el('div', 'acc__head');
-    head.append(el('h3', 'modal__title', isOwner() ? '👑 Головний адміністратор' : isTeacherRole() ? '🧑‍🏫 Викладач' : 'Адміністратор'), logoutBtn());
+    head.append(el('h3', 'modal__title', isOwner() ? '👑 Головний адміністратор' : isTeacherRole() ? '🧑‍🏫 Викладач' : 'Адміністратор'), accountActions());
     box.appendChild(head);
     box.appendChild(el('p', 'hint', `${auth.profile.full_name || auth.profile.email} · без прив'язки до групи, доступ до всіх груп`
       + (isOwner() ? '' : ' · адмінів і викладачів призначає лише головний адміністратор')));

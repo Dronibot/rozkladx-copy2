@@ -322,7 +322,8 @@ body.alarm .logo__ping { animation-duration: .8s; }
 .acc .field select, .acc__grid select { width: 100%; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); }
 .acc__tabs { display: flex; margin-bottom: 14px; }
 .acc__tabs .seg__btn { flex: 1; }
-.acc__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 44px; }
+.acc__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 44px; flex-wrap: wrap; }
+.acc__actions { margin: 0; flex-wrap: wrap; justify-content: flex-end; }
 .acc__head .modal__title { margin-right: 0; }
 .acc__msg { min-height: 18px; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--ok); }
 .acc__msg.is-bad { color: var(--hot); }
