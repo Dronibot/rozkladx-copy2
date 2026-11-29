@@ -2083,11 +2083,18 @@
     toast('Заявку викладача надіслано — чекайте підтвердження головного адміністратора');
   }
 
-  async function initAuth() {
-    takeTokenFromUrl();
+  // Сесія з браузера (локально, без запиту профілю) — щоб одразу знати, чи людина вже ввійшла.
+  async function readSession() {
     if (!sb) return;
-    const { data } = await sb.auth.getSession();
-    auth.user = data.session ? data.session.user : null;
+    try {
+      const { data } = await sb.auth.getSession();
+      auth.user = data.session ? data.session.user : null;
+    } catch (e) { auth.user = null; }
+  }
+
+  async function initAuth() {
+    if (!sb) return;
+    await readSession();
     await loadProfile();
     // Увага: всередині цього обробника НЕ можна чекати інших запитів Supabase — бібліотека тримає блокування
     // сесії, і запит повертається порожнім. Тому вся робота — через setTimeout, уже після обробника.
@@ -2099,9 +2106,17 @@
       if (event === 'SIGNED_IN' && session && prevId === session.user.id && auth.profile) return;
       if (event !== 'SIGNED_IN' && event !== 'SIGNED_OUT' && event !== 'USER_UPDATED') return;
       setTimeout(async () => {
-        await loadProfile();
-        await refreshAccess();
-        if (!$('modal').hidden && $('modalBody').querySelector('.acc')) openAccount();
+        try {
+          await loadProfile();
+          await refreshAccess();
+        } catch (e) { console.warn('кабінет:', e); }
+        // лишаємося на тому ж екрані кабінету:
+        //  - після зміни пароля/пошти — «Мій профіль», а не головний екран;
+        //  - після виходу — та сама форма (напр., реєстрація старости з «Вийти й зареєструватися»), а не «Вхід»
+        if (!$('modal').hidden && $('modalBody').querySelector('.acc')) {
+          if (event === 'SIGNED_OUT') openAccount(accountMode, accountPreset);
+          else openAccount(accountMode === 'profile' ? 'profile' : undefined);
+        }
       }, 0);
     });
   }
@@ -2131,7 +2146,12 @@
     return s;
   }
 
+  let accountMode, accountPreset;   // який екран кабінету відкрито — щоб після подій входу/виходу не скидати його
+  let loadingProfile = null;   // один спільний запит профілю замість кількох паралельних
+
   function openAccount(mode, presetGroup, retried) {
+    accountMode = mode;
+    accountPreset = presetGroup;
     const box = el('div', 'acc');
     const teacherMode = mode === 'teacher' || mode === 'teacher-login';
     box.appendChild(el('div', 'modal__kicker', C.siteName + (teacherMode || isTeacherRole() ? ' · кабінет викладача' : ' · кабінет')));
@@ -2142,10 +2162,26 @@
       return;
     }
     // увійшли, але профіль ще не підвантажився — тихо дочитуємо, а не лякаємо помилкою
-    if (auth.user && !auth.profile && !retried && mode !== 'newpass') {
-      box.appendChild(el('h3', 'modal__title', 'Завантаження профілю…'));
+    // посилання для реєстрації старости, а в цьому браузері вже хтось увійшов — пояснюємо, а не мовчимо
+    if (mode === 'register' && auth.user) {
+      box.appendChild(el('h3', 'modal__title', 'Ви вже увійшли'));
+      box.appendChild(el('p', null, `У цьому браузері відкрито акаунт ${auth.user.email}. Щоб зареєструвати нового старосту${presetGroup ? ' групи ' + presetGroup : ''}, вийдіть із нього — або відкрийте посилання в іншому браузері чи в режимі інкогніто.`));
+      const row = el('div', 'row-btns');
+      row.append(
+        btn('Вийти й зареєструватися', 'btn--accent btn--sm', async () => { await logout(); openAccount('register', presetGroup); }),
+        btn('Мій кабінет', 'btn--ghost btn--sm', () => openAccount()),
+      );
+      box.appendChild(row);
       openModal(box);
-      loadProfile().then(() => refreshAccess()).then(() => openAccount(mode, presetGroup, true));
+      return;
+    }
+    // увійшли, але профіль ще не підвантажився — тихо дочитуємо, а не лякаємо помилкою
+    if (auth.user && !auth.profile && !retried && mode !== 'newpass') {
+      box.appendChild(el('h3', 'modal__title', 'Завантаження кабінету…'));
+      box.appendChild(el('p', 'hint', 'Отримую ваш профіль з бази — зазвичай це кілька секунд.'));
+      openModal(box);
+      if (!loadingProfile) loadingProfile = loadProfile().then(() => refreshAccess()).catch((e) => console.warn(e)).finally(() => { loadingProfile = null; });
+      loadingProfile.then(() => { if (!$('modal').hidden && $('modalBody').querySelector('.acc')) openAccount(mode, presetGroup, true); });
       return;
     }
     if (mode === 'newpass') renderNewPassword(box);
@@ -2158,11 +2194,13 @@
     openModal(box, isStarosta() || isAdmin());
   }
 
-  // не більше 5 спроб входу/реєстрації за 10 хв з цього браузера (решту обмежує сам Supabase за IP)
-  const ATTEMPT_MAX = 5, ATTEMPT_WINDOW = 10 * 60 * 1000;
+  // ліміт спроб входу/реєстрації з цього браузера: C.authAttemptLimit спроб за 10 хв (0 — без ліміту).
+  // Тимчасово вимкнено на час перевірок; решту все одно обмежує сам Supabase за IP.
+  const ATTEMPT_MAX = Number(C.authAttemptLimit) || 0, ATTEMPT_WINDOW = 10 * 60 * 1000;
   const recentAttempts = () => (load('rz_attempts', []) || []).filter((t) => Date.now() - t < ATTEMPT_WINDOW);
-  const noteAttempt = () => save('rz_attempts', [...recentAttempts(), Date.now()]);
+  const noteAttempt = () => { if (ATTEMPT_MAX) save('rz_attempts', [...recentAttempts(), Date.now()]); };
   function attemptWait() {
+    if (!ATTEMPT_MAX) return 0;
     const a = recentAttempts();
     return a.length < ATTEMPT_MAX ? 0 : Math.ceil((a[0] + ATTEMPT_WINDOW - Date.now()) / 1000);
   }
@@ -2220,6 +2258,8 @@
         const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
         if (error) return say(msg, error.message === 'Invalid login credentials' ? 'Невірна пошта або пароль' : 'Помилка: ' + error.message, true);
         save('rz_attempts', []);
+        // одразу видно, що вхід вдався; кабінет підставиться сам, щойно завантажиться профіль
+        say(msg, 'Вхід виконано — завантажую кабінет…');
       }));
       pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
       const forgot = btn('Забули пароль?', 'btn--ghost btn--sm', async () => {
@@ -2744,21 +2784,34 @@
     $('orderNote').addEventListener('click', () => $('orders').scrollIntoView({ behavior: 'smooth' }));
 
     renderAll();
-    await detectLive();   // є свій сервер із data/live/? — тоді всі дані звідти
-    pollAlert().then(() => { renderAlert(); renderHero(); });
-    loadOrderArchive().then(() => fetchOrders(false));
-    await Promise.all([loadSchedules(), initAuth()]);
-    setGroup(settings.group);
-    await refreshAccess();   // секретне посилання групи / акаунт старости → закріплена група й посилання на пари
-    // прийшли за посиланням для старости — одразу форма реєстрації з підставленою групою
-    // (якщо такої групи вже немає в списку — та сама форма, група обирається вручну; раніше не відкривалось нічого)
-    if (regFromUrl && !auth.user) openAccount('register', ALL_GROUPS.some((g) => g.name === regFromUrl) ? regFromUrl : undefined);
-    // запрошення для викладачів: не ввійшли — реєстрація; ввійшли — кабінет (заявку вже подано в loadProfile)
+    // будь-яка мережева помилка нижче не має зупиняти сторінку (раніше main() обривався — і не з'являлась
+    // форма реєстрації, і переставав іти годинник)
+    const safe = async (what, fn) => { try { return await fn(); } catch (e) { console.warn(what + ':', e); } };
+
+    // 1) Посилання (#reg=…, #login, #teach=…, #g=…) — вікно ОДРАЗУ, не чекаючи профілю та інших запитів.
+    //    Раніше форма реєстрації старости з'являлась лише після завантаження розкладів, профілю (до 3 спроб),
+    //    посилань і правок — із затримкою, а за будь-якої помилки не з'являлась зовсім.
+    takeTokenFromUrl();
+    await safe('сесія', readSession);   // локально: чи в цьому браузері вже хтось увійшов
+    if (regFromUrl && !ALL_GROUPS.length) await safe('розклади', loadSchedules);   // для списку груп у формі
+    const fromLink = !!(regFromUrl || teachFromUrl || loginFromUrl);
+    // реєстрація старости: група з посилання підставляється (немає такої — обирається вручну);
+    // якщо в браузері вже хтось увійшов — пояснення з кнопкою «Вийти й зареєструватися»
+    if (regFromUrl) openAccount('register', ALL_GROUPS.some((g) => g.name === regFromUrl) ? regFromUrl : undefined);
+    // запрошення для викладачів: не ввійшли — реєстрація; ввійшли — кабінет (заявку подає loadProfile)
     else if (teachFromUrl) openAccount(auth.user ? undefined : 'teacher');
-    // службове посилання #login — форма входу для старост і адміна
+    // службове посилання #login — вхід (або кабінет, якщо вже ввійшли)
     else if (loginFromUrl) openAccount();
-    // перший візит без посилання старости: хай людина вибере свою групу
-    else if (!savedSettings.group && !lockedGroup) openGroupPicker();
+
+    // 2) Решта — у фоні
+    await safe('сервер даних', detectLive);   // є свій сервер із data/live/? — тоді всі дані звідти
+    pollAlert().then(() => { renderAlert(); renderHero(); }).catch((e) => console.warn('тривоги:', e));
+    loadOrderArchive().then(() => fetchOrders(false)).catch((e) => console.warn('заміни:', e));
+    await Promise.all([safe('розклади', loadSchedules), safe('акаунт', initAuth)]);
+    setGroup(settings.group);
+    await safe('доступ', refreshAccess);   // секретне посилання групи / акаунт старости → закріплена група й посилання на пари
+    // перший візит без посилання: хай людина вибере свою групу
+    if (!fromLink && !savedSettings.group && !lockedGroup) openGroupPicker();
 
     let lastMinute = -1;
     let lastAlertPoll = Date.now();
