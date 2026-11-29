@@ -582,6 +582,12 @@ td.grid__no span { display: block; }
 .otable tr.is-mine td { background: color-mix(in srgb, var(--warn) 14%, transparent); font-weight: 700; }
 .otable tr.is-cancel td:last-child { color: var(--hot); }
 .otable__g { font-weight: 800; white-space: nowrap; }
+/* коротка таблиця на головній: вміщується без горизонтальної прокрутки */
+.otable--short { min-width: 0; table-layout: auto; }
+.otable--short td:last-child { overflow-wrap: anywhere; }
+.otable--short th:nth-child(2), .otable--short td:nth-child(2) { width: 1%; white-space: nowrap; }
+.orders__full { display: block; margin: 0 14px 12px auto; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 700; cursor: pointer; }
+.orders__full:hover { text-decoration: underline; }
 
 .foot { display: flex; flex-direction: column; gap: 8px; text-align: center; color: var(--muted); font-size: 12px; padding: 8px 4px; }
 .foot__links { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }

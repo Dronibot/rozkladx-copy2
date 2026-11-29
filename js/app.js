@@ -1526,32 +1526,16 @@
       if (!rows.length) {
         det.appendChild(el('div', 'empty empty--sm', state.filter === 'mine' ? (G.teacher ? 'Для цього викладача змін немає' : 'Для вашої групи змін немає') : 'Таблиця порожня'));
       } else {
-        const wrap = el('div', 'table-wrap');
-        const t = el('table', 'otable');
-        const h = el('tr');
-        ['Група', 'Пара', 'За розкладом', 'Заміна'].forEach((x) => h.appendChild(el('th', null, x)));
-        const th = el('thead');
-        th.appendChild(h);
-        t.appendChild(th);
-        const tb = el('tbody');
-        for (const r of rows) {
-          const tr = el('tr');
-          if (isMine(r)) tr.classList.add('is-mine');
-          if (r.cancelled) tr.classList.add('is-cancel');
-          tr.appendChild(el('td', 'otable__g', r.group));
-          tr.appendChild(el('td', null, r.pairs.length ? r.pairs.join(', ') : r.pairsText));
-          tr.appendChild(el('td', null, [r.fromTeacher, r.fromSubject].filter(Boolean).join(' · ') || '—'));
-          tr.appendChild(el('td', null, [r.toTeacher, r.toSubject].filter(Boolean).join(' · ') || '—'));
-          tb.appendChild(tr);
-        }
-        t.appendChild(tb);
-        wrap.appendChild(t);
-        det.appendChild(wrap);
+        // на головній — коротко: Група · Пара · Викладач (предмет); усе інше — у «Повне розпорядження»
+        det.appendChild(orderTable(rows, false));
       }
-      if (o.signer) det.appendChild(el('div', 'order__sign', o.signer.replace(/_{3,}/g, ' ')));
+      const full = el('button', 'orders__full', 'Повне розпорядження →');
+      full.type = 'button';
+      full.addEventListener('click', () => openOrderFull(o));
+      det.appendChild(full);
       list.appendChild(det);
     });
-    const hidden = orders.length - shown.length;
+    const hidden = current.length - shown.length;
     if (hidden > 0) {
       const more = el('button', 'orders__more', `Ще ${hidden} без змін для ${G.teacher ? 'цього викладача' : G.title} — показати всі групи`);
       more.type = 'button';
@@ -1701,6 +1685,55 @@
     $('openAccount').classList.toggle('is-on', !!(auth.profile && (isStarosta() || isAdmin())));
     // кнопку кабінету бачать лише ті, хто ввійшов; вхід — за посиланням #login, реєстрація — за посиланням для старости
     $('openAccount').hidden = !auth.user;
+  }
+
+  /* ---------- Таблиця розпорядження: коротка (головна) і повна (окреме вікно) ---------- */
+  const isPersonName = (t) => /[А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+\s*[А-ЯІЇЄҐ]\./u.test(String(t || ''));
+  // хто веде пару тепер: «Круш О.Є. (бази даних)»; «вичитка» й подібне — позначка до того самого викладача
+  function orderWho(r) {
+    if (r.cancelled) return r.toTeacher || 'скасовано';
+    if (r.toTeacher && !isPersonName(r.toTeacher)) {
+      const who = [r.fromTeacher, r.fromSubject ? `(${r.fromSubject})` : ''].filter(Boolean).join(' ');
+      return (who ? who + ' — ' : '') + r.toTeacher;
+    }
+    const subj = r.toSubject || r.fromSubject;
+    return [r.toTeacher, subj ? `(${subj})` : ''].filter(Boolean).join(' ') || '—';
+  }
+  function orderTable(rows, full) {
+    const wrap = el('div', 'table-wrap');
+    const t = el('table', 'otable' + (full ? '' : ' otable--short'));
+    const h = el('tr');
+    (full ? ['Група', 'Пара', 'За розкладом', 'Заміна'] : ['Група', 'Пара', 'Викладач (предмет)']).forEach((x) => h.appendChild(el('th', null, x)));
+    const th = el('thead');
+    th.appendChild(h);
+    t.appendChild(th);
+    const tb = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr');
+      if (isMine(r)) tr.classList.add('is-mine');
+      if (r.cancelled) tr.classList.add('is-cancel');
+      tr.appendChild(el('td', 'otable__g', r.group));
+      tr.appendChild(el('td', null, r.pairs.length ? r.pairs.join(', ') : r.pairsText));
+      if (full) {
+        tr.appendChild(el('td', null, [r.fromTeacher, r.fromSubject].filter(Boolean).join(' · ') || '—'));
+        tr.appendChild(el('td', null, [r.toTeacher, r.toSubject].filter(Boolean).join(' · ') || '—'));
+      } else {
+        tr.appendChild(el('td', null, orderWho(r)));
+      }
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+    wrap.appendChild(t);
+    return wrap;
+  }
+  function openOrderFull(o) {
+    const box = el('div');
+    box.appendChild(el('div', 'modal__kicker', `Розпорядження №${o.number || '?'}`));
+    box.appendChild(el('h3', 'modal__title', o.dateKey ? `Заміна занять на ${longDate(o.dateKey)} (${DAY_FULL[weekdayOf(o.dateKey)]})` : (o.title || 'Розпорядження')));
+    if (o.satNote) box.appendChild(el('div', 'order__sat', '📅 ' + o.satNote));
+    box.appendChild(o.rows.length ? orderTable(o.rows, true) : el('div', 'empty empty--sm', 'Таблиця порожня'));
+    if (o.signer) box.appendChild(el('div', 'order__sign', o.signer.replace(/_{3,}/g, ' ')));
+    openModal(box, true);
   }
 
   /* ---------- Історія: які пари були в минулі дні з урахуванням замін ---------- */
