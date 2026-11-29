@@ -515,6 +515,7 @@ body.alarm .logo__ping { animation-duration: .8s; }
 .lesson__body { min-width: 0; }
 .lesson__subject { font-weight: 800; overflow-wrap: anywhere; }
 .lesson__teacher { color: var(--muted); font-size: 13px; }
+.lesson__subtag { color: var(--muted); font-weight: 600; }
 .lesson__orig { color: var(--muted); font-size: 12px; font-style: italic; }
 .lesson__link {
   width: 36px; height: 36px; display: grid; place-items: center;
@@ -952,3 +953,10 @@ html:not(.motion) .h2::after { animation: none !important; }
   .tabs__btn { padding: 8px 6px; font-size: 12px; }
   .fx__sun { width: 240px; height: 240px; margin-left: -120px; }
 }
+
+/* історія: пари в минулі дні з урахуванням замін */
+.hist__pick input { padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); margin-bottom: 10px; }
+.hist__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.hist__chip { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12px; font-weight: 700; color: var(--muted); }
+.hist__chip.has-mine { color: var(--text); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.hist__chip.is-active { background: var(--accent); color: var(--on-accent); border-color: transparent; }

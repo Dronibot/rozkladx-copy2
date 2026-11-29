@@ -383,7 +383,64 @@
       if (!cur.groups.includes(e.group)) cur.groups.push(e.group);
       out.set(e.pair, cur);
     }
+    applyTeacherSubs(key, out);
     return [...out.values()].map((l) => ({ ...l, subject: l.subjects.join(' / '), teacher: l.groups.join(', ') }));
+  }
+
+  // Заміни з розпорядження на цю дату — у розклад викладача:
+  //  • його поставили на чужу пару → пара з'являється з позначкою «(заміна)»;
+  //  • його пару віддали іншому або скасували → вона закреслена.
+  function applyTeacherSubs(key, out) {
+    const o = ordersByDate().get(key);
+    if (!o) return;
+    const sn = surname(G.teacher);
+    const own = [...new Set(G.entries.map((e) => e.subject))].map((n) => ({ n }));
+    const subjName = (raw) => {
+      const t = String(raw || '').trim();
+      const hit = own.map((s) => ({ s, sc: subjectScore(t, s.n) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc)[0];
+      return hit ? hit.s.n : (t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Заняття');
+    };
+    const groupName = (code) => {
+      const codes = orderGroupCodes(code);
+      const g = ALL_GROUPS.find((x) => x.name.split(/[,;]/).some((s) => codes.includes(normGroup(s))));
+      return g ? g.name : code;
+    };
+    // у колонці «Заміна» буває не викладач, а позначка («вичитка») — тоді пару веде той самий викладач
+    const isPerson = (t) => /[А-ЯІЇЄҐ][а-яіїєґ'’ʼ-]+\s*[А-ЯІЇЄҐ]\./u.test(String(t || ''));
+    for (const r of o.rows) {
+      const fromMe = r.fromTeacher && surname(r.fromTeacher) === sn;
+      const keepsMine = fromMe && !r.cancelled && r.toTeacher && !isPerson(r.toTeacher);
+      const toMe = !r.cancelled && ((r.toTeacher && surname(r.toTeacher) === sn) || keepsMine);
+      if (!toMe && !fromMe) continue;
+      const grp = groupName(r.group);
+      for (const no of r.pairs) {
+        if (toMe) {
+          if (keepsMine) {
+            const cur = out.get(no) || { no, subjects: [subjName(r.fromSubject)], groups: [grp], link: '', byTeacher: true };
+            if (!cur.groups.includes(grp)) cur.groups.push(grp);
+            cur.sub = true;
+            cur.note = 'За розпорядженням: ' + r.toTeacher;
+            cur.order = o;
+            out.set(no, cur);
+            continue;
+          }
+          const cur = out.get(no) || { no, subjects: [], groups: [], link: '', byTeacher: true };
+          const s = subjName(r.toSubject || r.fromSubject);
+          if (!cur.subjects.includes(s)) cur.subjects.push(s);
+          if (!cur.groups.includes(grp)) cur.groups.push(grp);
+          cur.sub = true;
+          cur.order = o;
+          delete cur.change;
+          out.set(no, cur);
+        } else {
+          const cur = out.get(no);
+          if (!cur || cur.sub) continue;
+          cur.change = 'cancel';
+          cur.note = r.cancelled ? 'Перенесено / скасовано за розпорядженням' : `Замість вас: ${r.toTeacher}`;
+          cur.order = o;
+        }
+      }
+    }
   }
 
   function getLessons(key) {
@@ -1216,13 +1273,15 @@
     if (l.change === 'cancel') title.appendChild(el('span', 'badge badge--bad', 'Скасовано'));
     if (l.change === 'replace') title.appendChild(el('span', 'badge', 'Заміна'));
     if (l.change === 'add') title.appendChild(el('span', 'badge', 'Додано'));
+    // розклад викладача: пара за заміною — «(заміна)» поруч із назвою, кольором рядка з групами
+    if (l.sub) title.appendChild(el('span', 'lesson__subtag', ' (заміна)'));
     if (l.edited && !l.change) title.appendChild(el('span', 'badge badge--muted', 'Правка старости'));
     body.appendChild(title);
     if (l.teacher) body.appendChild(el('div', 'lesson__teacher', l.teacher));
     if (l.change === 'replace' && l.orig && l.orig.subject && l.orig.subject !== l.subject) {
       body.appendChild(el('div', 'lesson__orig', 'замість: ' + l.orig.subject));
     }
-    if (l.change === 'cancel' && l.note) body.appendChild(el('div', 'lesson__orig', l.note));
+    if ((l.change === 'cancel' || l.sub) && l.note) body.appendChild(el('div', 'lesson__orig', l.note));
     card.appendChild(body);
 
     if (l.link && l.change !== 'cancel') {
@@ -1431,7 +1490,15 @@
     // «Усі групи»: усі, а мої — підсвічені
     const satForMe = (o) => !!(o.satNote && o.dateKey && o.dateKey >= today && !G.teacher && parseSatRule(o.satNote, G.course));
     const relevant = (o) => o.rows.some(isMine) || satForMe(o);
-    const shown = state.filter === 'mine' ? orders.filter(relevant) : orders;
+    // на головній — лише актуальні: сьогодні й найближчий наступний день із заміною (зазвичай «завтра»);
+    // старі розпорядження — у меню «📚 Історія»
+    const nearDates = [...new Set(orders.filter((o) => o.dateKey && o.dateKey >= today).map((o) => o.dateKey))].sort().slice(0, 2);
+    const current = orders.filter((o) => nearDates.includes(o.dateKey));
+    const shown = state.filter === 'mine' ? current.filter(relevant) : current;
+    if (!current.length) {
+      list.appendChild(el('div', 'empty', 'На сьогодні й завтра розпоряджень ще немає. Попередні — в «📚 Історія».'));
+      return;
+    }
     if (!shown.length) {
       list.appendChild(el('div', 'empty', G.teacher ? 'Замін за участю цього викладача немає' : `Для ${G.title} замін немає 🎉`));
     }
@@ -1634,6 +1701,49 @@
     $('openAccount').classList.toggle('is-on', !!(auth.profile && (isStarosta() || isAdmin())));
     // кнопку кабінету бачать лише ті, хто ввійшов; вхід — за посиланням #login, реєстрація — за посиланням для старости
     $('openAccount').hidden = !auth.user;
+  }
+
+  /* ---------- Історія: які пари були в минулі дні з урахуванням замін ---------- */
+  function openHistory(selected) {
+    const today = dateKeyOf(nowWallMs());
+    // дні з розпорядженнями (минулі), найновіші зверху
+    const dates = [...new Set(orders.filter((o) => o.dateKey && o.dateKey < today).map((o) => o.dateKey))].sort().reverse();
+    const key = selected || dates[0] || addDays(today, -1);
+    const box = el('div', 'hist');
+    box.appendChild(el('div', 'modal__kicker', '📚 Історія · ' + G.title));
+    box.appendChild(el('h3', 'modal__title', `${DAY_FULL[weekdayOf(key)]}, ${longDate(key)}`));
+
+    const pick = el('div', 'hist__pick');
+    const date = document.createElement('input');
+    date.type = 'date';
+    date.max = addDays(today, -1);
+    date.value = key;
+    date.addEventListener('change', () => { if (date.value) openHistory(date.value); });
+    pick.appendChild(date);
+    box.appendChild(pick);
+    if (dates.length) {
+      const chips = el('div', 'hist__chips');
+      for (const d of dates.slice(0, 14)) {
+        const mine = mySubRows(d).length;
+        const c = el('button', 'hist__chip' + (d === key ? ' is-active' : '') + (mine ? ' has-mine' : ''), `${DAY_SHORT[weekdayOf(d)]} ${shortDate(d)}`);
+        c.type = 'button';
+        if (mine) c.title = 'Є заміни для ' + G.title;
+        c.addEventListener('click', () => openHistory(d));
+        chips.appendChild(c);
+      }
+      box.appendChild(chips);
+    }
+
+    const o = ordersByDate().get(key);
+    box.appendChild(el('p', 'hint', o
+      ? `Пари з урахуванням розпорядження №${o.number || '?'}.`
+      : 'На цей день розпорядження немає (або воно не збереглося) — показано розклад без замін.'));
+    const lessons = getLessons(key);
+    const list = el('div', 'lessons');
+    if (!lessons.length) list.appendChild(el('div', 'empty', weekdayOf(key) === 'sunday' || !dayPlan(key) ? 'Вихідний' : 'Пар не було'));
+    for (const l of lessons) list.appendChild(lessonCard(l, key));
+    box.appendChild(list);
+    openModal(box, true);
   }
 
   function openOriginal() {
@@ -2037,6 +2147,18 @@
   async function refreshAccess() {
     await loadAccess();
     if (lockedGroup && lockedGroup !== settings.group) { setGroup(lockedGroup); goHome(); }
+    // викладач, прив'язаний до себе в розкладі: після входу один раз відкриваємо його розклад
+    // (далі він вільно перемикає групи, і сайт це не скасовує)
+    const tn = auth.profile && auth.profile.teacher_name;
+    if (tn && !lockedGroup && TEACHERS.has(tn)) {
+      const done = load('rz_teacher_opened', {}) || {};
+      if (done[auth.user.id] !== tn) {
+        done[auth.user.id] = tn;
+        save('rz_teacher_opened', done);
+        setGroup(TEACHER_PREFIX + tn);
+        goHome();
+      }
+    }
     await loadOverrides();
     renderBrand();
     renderAll();
@@ -2050,7 +2172,7 @@
     const keep = auth.profile && auth.profile.id === auth.user.id ? auth.profile : null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       const { data, error } = await sb.rpc('my_profile');
-      if (data) { auth.profile = data; await claimTeacherInvite(); return; }
+      if (data) { auth.profile = data; await claimTeacherInvite(); await applyTeacherFromSignup(); return; }
       auth.profileError = error ? error.message : null;
       if (attempt < 3) await new Promise((r) => setTimeout(r, 700 * attempt));
     }
@@ -2162,6 +2284,31 @@
     return s;
   }
 
+  // список викладачів із розкладів (для прив'язки акаунта «хто я в розкладі»)
+  function teacherSelect(value) {
+    const s = document.createElement('select');
+    const empty = el('option', null, '— оберіть себе в розкладі —');
+    empty.value = '';
+    s.appendChild(empty);
+    for (const name of TEACHERS.keys()) {
+      const o = el('option', null, name);
+      o.value = name;
+      s.appendChild(o);
+    }
+    s.value = value || '';
+    return s;
+  }
+
+  // викладач, вибраний при реєстрації, зберігається в даних акаунта; у профіль переносимо при першому вході
+  // (якщо пошту треба було підтверджувати, сесії одразу після реєстрації ще немає)
+  async function applyTeacherFromSignup() {
+    const meta = (auth.user && auth.user.user_metadata) || {};
+    if (!meta.teacher_name || !auth.profile || auth.profile.teacher_name) return;
+    const fn = meta.wants_teacher && auth.profile.role === 'pending' ? 'request_teacher' : 'set_my_teacher_name';
+    const { data } = await sb.rpc(fn, { p_name: meta.teacher_name });
+    if (data) auth.profile = data;
+  }
+
   let accountMode, accountPreset;   // який екран кабінету відкрито — щоб після подій входу/виходу не скидати його
   let loadingProfile = null;   // один спільний запит профілю замість кількох паралельних
 
@@ -2223,7 +2370,7 @@
 
   function renderLogin(box, register, presetGroup, teacher) {
     box.appendChild(el('h3', 'modal__title', teacher ? (register ? 'Реєстрація викладача' : 'Вхід для викладачів')
-      : register ? 'Реєстрація старости' : 'Вхід'));
+      : register ? 'Реєстрація' : 'Вхід'));
     if (teacher) box.appendChild(el('p', 'hint', 'Ви відкрили запрошення для викладачів. Після реєстрації заявку підтверджує головний адміністратор — тоді ви зможете керувати всіма групами.'));
     // вкладки «Вхід / Реєстрація»: новий староста може зареєструватися й з загального посилання входу
     const tabs = el('div', 'seg seg--sm acc__tabs');
@@ -2238,27 +2385,54 @@
     const msg = msgBox();
     if (register) {
       const name = inp('text', 'Прізвище Ім\'я');
-      // викладач групу не обирає — він керує всіма.
-      // Група з посилання старости лише підставляється: її можна змінити (раніше список блокувався,
-      // і здавалося, що вибору групи немає); остаточно групу все одно підтверджує адмін.
-      const grp = teacher ? null : groupSelect(presetGroup || (G && !G.teacher ? G.name : ''));
-      if (teacher) box.append(field('ПІБ', name), field('Пошта', email), field('Пароль', pass));
-      else box.append(field('ПІБ', name), field('Ваша група', grp), field('Пошта', email), field('Пароль', pass));
-      if (grp && !ALL_GROUPS.length) box.appendChild(el('p', 'acc__msg is-bad', 'Список груп ще завантажується — оновіть сторінку за кілька секунд.'));
-      if (!teacher) box.appendChild(el('p', 'hint', 'Після реєстрації заявку підтверджує адміністратор сайту. Редагувати можна буде лише вибрану групу.'));
+      // Хто реєструється: староста прив'язується до групи, викладач — до себе в розкладі («Круш О.Є.»).
+      // Група з посилання старости лише підставляється: її можна змінити; остаточно підтверджує адмін.
+      const grp = groupSelect(presetGroup || (G && !G.teacher ? G.name : ''));
+      const tch = teacherSelect(G && G.teacher ? G.teacher : '');
+      const grpField = field('Ваша група', grp);
+      const tchField = field('Хто ви в розкладі', tch);
+      let asTeacher = !!teacher;
+      const hint = el('p', 'hint');
+      const sync = () => {
+        grpField.hidden = asTeacher;
+        tchField.hidden = !asTeacher;
+        hint.textContent = asTeacher
+          ? 'Після реєстрації сайт відкриватиме ваш розклад. Роль «викладач» підтверджує головний адміністратор.'
+          : 'Після реєстрації заявку підтверджує адміністратор сайту. Редагувати можна буде лише вибрану групу.';
+      };
+      if (!teacher) {
+        const who = el('div', 'seg seg--sm acc__tabs');
+        const bS = btn('Я — староста групи', 'seg__btn is-active', () => { asTeacher = false; bS.classList.add('is-active'); bT.classList.remove('is-active'); sync(); });
+        const bT = btn('Я — викладач', 'seg__btn', () => { asTeacher = true; bT.classList.add('is-active'); bS.classList.remove('is-active'); sync(); });
+        who.append(bS, bT);
+        box.appendChild(who);
+      }
+      box.append(field('ПІБ', name), grpField, tchField, field('Пошта', email), field('Пароль', pass));
+      if (!ALL_GROUPS.length) box.appendChild(el('p', 'acc__msg is-bad', 'Списки груп і викладачів ще завантажуються — оновіть сторінку за кілька секунд.'));
+      box.appendChild(hint);
+      sync();
       const go = btn('Надіслати заявку', 'btn--accent');
       go.addEventListener('click', () => busy(go, async () => {
-        if (!name.value.trim() || (grp && !grp.value)) return say(msg, teacher ? 'Вкажіть ПІБ' : 'Вкажіть ПІБ і групу', true);
+        if (!name.value.trim()) return say(msg, 'Вкажіть ПІБ', true);
+        if (!asTeacher && !grp.value) return say(msg, 'Оберіть групу', true);
+        if (asTeacher && !tch.value) return say(msg, 'Оберіть себе в списку викладачів', true);
         if (pass.value.length < 8) return say(msg, 'Пароль — щонайменше 8 символів', true);
         const wait = attemptWait();
         if (wait) return say(msg, `Забагато спроб. Зачекайте ${wait} с`, true);
         noteAttempt();
         const { data, error } = await sb.auth.signUp({
           email: email.value.trim(), password: pass.value,
-          options: { data: { full_name: name.value.trim(), group_name: grp ? grp.value : '' }, emailRedirectTo: location.origin + location.pathname },
+          options: {
+            data: asTeacher
+              ? { full_name: name.value.trim(), group_name: '', teacher_name: tch.value, wants_teacher: true }
+              : { full_name: name.value.trim(), group_name: grp.value },
+            emailRedirectTo: location.origin + location.pathname,
+          },
         });
         if (error) return say(msg, authErr(error), true);
-        if (teacher) say(msg, data.session ? 'Заявку надіслано. Чекайте підтвердження головного адміністратора.'
+        // сесія є одразу (без підтвердження пошти) — прив'язуємо викладача зараз, інакше — при першому вході
+        if (asTeacher && data.session) { auth.user = data.session.user; await loadProfile(); }
+        if (asTeacher) say(msg, data.session ? 'Заявку надіслано. Чекайте підтвердження головного адміністратора.'
           : 'Майже готово: підтвердьте пошту за посиланням у листі (у цьому ж браузері) — тоді заявка викладача надійде головному адміністратору.');
         else say(msg, data.session ? 'Заявку надіслано. Чекайте підтвердження адміністратора.' :
           'Майже готово: підтвердьте пошту за посиланням у листі, потім увійдіть. Заявка вже чекає на підтвердження.');
@@ -2335,6 +2509,7 @@
     const row = (k, v) => { const r = el('div', 'modal__row'); r.append(el('span', null, k), el('strong', null, v)); who.appendChild(r); };
     row('Роль', roleText);
     if (p.group_name && p.group_name !== '?') row('Група', p.group_name);
+    if (p.teacher_name) row('У розкладі', p.teacher_name);
     row('Пошта', auth.user.email || p.email || '—');
     if (p.created_at) row('Зареєстровано', new Date(p.created_at).toLocaleDateString('uk-UA'));
     box.appendChild(who);
@@ -2363,6 +2538,22 @@
     }));
     s1.append(save1, m1);
     box.appendChild(s1);
+
+    // викладач: «хто я в розкладі» — після входу сайт відкриває саме цей розклад
+    const sT = el('section', 'acc__sec');
+    sT.appendChild(el('h4', 'h3', '🧑‍🏫 Я викладач у розкладі'));
+    sT.appendChild(el('p', 'hint', 'Для викладачів: оберіть себе — після входу сайт відкриватиме ваш розклад. Прав це не змінює.'));
+    const tch = teacherSelect(p.teacher_name || '');
+    const mT = msgBox();
+    const saveT = btn('Зберегти', 'btn--accent btn--sm', () => busy(saveT, async () => {
+      const { data, error } = await sb.rpc('set_my_teacher_name', { p_name: tch.value });
+      if (error) return say(mT, 'Помилка: ' + error.message + (/set_my_teacher_name/.test(error.message) ? ' — чи виконано supabase/teacher-name.sql?' : ''), true);
+      if (data) auth.profile = data;
+      if (tch.value && TEACHERS.has(tch.value)) { setGroup(TEACHER_PREFIX + tch.value); goHome(); renderBrand(); renderAll(); }
+      say(mT, tch.value ? 'Збережено ✓ — відкрито ваш розклад' : 'Прив\'язку знято');
+    }));
+    sT.append(field('Хто ви', tch), saveT, mT);
+    box.appendChild(sT);
 
     // пошта: Supabase надсилає лист підтвердження на нову адресу; до підтвердження діє стара
     const s2 = el('section', 'acc__sec');
@@ -2797,6 +2988,7 @@
     $('todayBtn').addEventListener('click', () => { goHome(); renderSchedule(); });
     $('reloadOrders').addEventListener('click', () => fetchOrders(true));
     $('openOriginal').addEventListener('click', openOriginal);
+    $('openHistory').addEventListener('click', () => openHistory());
     $('orderNote').addEventListener('click', () => $('orders').scrollIntoView({ behavior: 'smooth' }));
 
     renderAll();
