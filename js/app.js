@@ -2127,6 +2127,22 @@
   const btn = (text, cls, onClick) => { const b = el('button', 'btn ' + (cls || ''), text); b.type = 'button'; if (onClick) b.addEventListener('click', onClick); return b; };
   const msgBox = () => el('div', 'acc__msg');
   const say = (box, text, bad) => { box.textContent = text; box.classList.toggle('is-bad', !!bad); };
+  // повідомлення Supabase Auth (англійською) → зрозуміле пояснення українською
+  function authErr(error) {
+    const m = String((error && error.message) || error || '');
+    const wait = m.match(/after (\d+) seconds?/i);
+    if (/email rate limit exceeded/i.test(m)) return 'Supabase тимчасово не надсилає листи: вичерпано ліміт листів на годину для всього сайту. Спробуйте приблизно через годину. Увійти з паролем можна й зараз.';
+    if (wait) return `Забагато запитів підряд — зачекайте ${wait[1]} с і спробуйте знову.`;
+    if (/rate limit/i.test(m)) return 'Забагато спроб — зачекайте кілька хвилин і спробуйте знову.';
+    if (/invalid login credentials/i.test(m)) return 'Невірна пошта або пароль';
+    if (/already registered|already been registered|user already exists/i.test(m)) return 'Ця пошта вже зареєстрована — увійдіть або натисніть «Забули пароль?»';
+    if (/email not confirmed/i.test(m)) return 'Пошту ще не підтверджено — перейдіть за посиланням із листа, потім увійдіть.';
+    if (/should be different/i.test(m)) return 'Новий пароль має відрізнятися від старого.';
+    if (/password should be at least|weak password/i.test(m)) return 'Пароль надто короткий або простий.';
+    if (/unable to validate email|invalid format|email address .* is invalid/i.test(m)) return 'Неправильна адреса пошти.';
+    if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Немає зв\'язку з сервером — перевірте інтернет.';
+    return 'Помилка: ' + m;
+  }
   async function busy(b, fn) {
     b.disabled = true;
     try { await fn(); } finally { b.disabled = false; }
@@ -2241,7 +2257,7 @@
           email: email.value.trim(), password: pass.value,
           options: { data: { full_name: name.value.trim(), group_name: grp ? grp.value : '' }, emailRedirectTo: location.origin + location.pathname },
         });
-        if (error) return say(msg, 'Помилка: ' + error.message, true);
+        if (error) return say(msg, authErr(error), true);
         if (teacher) say(msg, data.session ? 'Заявку надіслано. Чекайте підтвердження головного адміністратора.'
           : 'Майже готово: підтвердьте пошту за посиланням у листі (у цьому ж браузері) — тоді заявка викладача надійде головному адміністратору.');
         else say(msg, data.session ? 'Заявку надіслано. Чекайте підтвердження адміністратора.' :
@@ -2256,7 +2272,7 @@
         if (wait) return say(msg, `Забагато спроб. Зачекайте ${wait} с`, true);
         noteAttempt();
         const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
-        if (error) return say(msg, error.message === 'Invalid login credentials' ? 'Невірна пошта або пароль' : 'Помилка: ' + error.message, true);
+        if (error) return say(msg, authErr(error), true);
         save('rz_attempts', []);
         // одразу видно, що вхід вдався; кабінет підставиться сам, щойно завантажиться профіль
         say(msg, 'Вхід виконано — завантажую кабінет…');
@@ -2265,7 +2281,7 @@
       const forgot = btn('Забули пароль?', 'btn--ghost btn--sm', async () => {
         if (!email.value.trim()) return say(msg, 'Спершу впишіть пошту', true);
         const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: location.origin + location.pathname });
-        say(msg, error ? 'Помилка: ' + error.message : 'Лист для зміни пароля надіслано', !!error);
+        say(msg, error ? authErr(error) : 'Лист для зміни пароля надіслано', !!error);
       });
       const row = el('div', 'row-btns');
       row.append(go, forgot);
@@ -2281,7 +2297,7 @@
     go.addEventListener('click', () => busy(go, async () => {
       if (pass.value.length < 8) return say(msg, 'Щонайменше 8 символів', true);
       const { error } = await sb.auth.updateUser({ password: pass.value });
-      say(msg, error ? 'Помилка: ' + error.message : 'Пароль змінено', !!error);
+      say(msg, error ? authErr(error) : 'Пароль змінено', !!error);
     }));
     box.append(field('Пароль', pass), go, msg);
   }
@@ -2359,7 +2375,7 @@
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return say(m2, 'Вкажіть правильну пошту', true);
       if (v.toLowerCase() === String(auth.user.email || '').toLowerCase()) return say(m2, 'Це вже ваша пошта', true);
       const { error } = await sb.auth.updateUser({ email: v }, { emailRedirectTo: location.origin + location.pathname });
-      if (error) return say(m2, 'Помилка: ' + error.message, true);
+      if (error) return say(m2, authErr(error), true);
       say(m2, `Лист із підтвердженням надіслано на ${v}. Пошта зміниться після переходу за посиланням (до того входьте старою).`);
       email.value = '';
     }));
@@ -2377,7 +2393,7 @@
       if (pass.value.length < 8) return say(m3, 'Пароль — щонайменше 8 символів', true);
       if (pass.value !== pass2.value) return say(m3, 'Паролі не збігаються', true);
       const { error } = await sb.auth.updateUser({ password: pass.value });
-      if (error) return say(m3, 'Помилка: ' + error.message, true);
+      if (error) return say(m3, authErr(error), true);
       pass.value = pass2.value = '';
       say(m3, 'Пароль змінено ✓');
     }));
